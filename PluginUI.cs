@@ -116,6 +116,15 @@ namespace DSP_AP
             {
                 RecipeProtoPartial.DumpRecipes();
             }
+
+            if (GUI.Button(new Rect(
+                    Screen.width - buttonWidth,
+                    buttonHeight * buttonIndex++ + buttonYStart,
+                    buttonWidth, buttonHeight),
+                    "[DEBUG] Dump milestones"))
+            {
+                MilestoneProtoPartial.DumpMilestones();
+            }
         }
     }
 }
