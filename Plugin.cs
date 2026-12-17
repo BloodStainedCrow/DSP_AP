@@ -2,6 +2,7 @@
 using BepInEx.Logging;
 using DSP_AP.Archipelago;
 using DSP_AP.Partials;
+using DSP_AP.Services;
 using DSP_AP.Utils;
 using HarmonyLib;
 using System.IO;
@@ -58,6 +59,11 @@ namespace DSP_AP
             APTechProtos = TechInitializationService.CreateTechProtos(BepinLogger);
 
             ArchipelagoConsole.LogMessage($"{ModDisplayInfo} loaded!");
+        }
+
+        private void Update()
+        {
+            ItemDeliveryService.Update();
         }
 
         private void OnGUI()
