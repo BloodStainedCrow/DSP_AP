@@ -1,5 +1,6 @@
 ﻿using System;
 using System.IO;
+using BepInEx;
 using Newtonsoft.Json;
 
 namespace DSP_AP.Partials
@@ -16,6 +17,8 @@ namespace DSP_AP.Partials
         public int[] Items;
         public int[] UnlockRecipes;
         public int[] UnlockFunctions;
+        public int[] PreTechs;
+        public int[] PreTechsImplicit;
         [JsonIgnore]
         public double[] UnlockValues;
         [JsonIgnore]
@@ -35,6 +38,8 @@ namespace DSP_AP.Partials
             Items = (int[])proto.Items?.Clone();
             UnlockRecipes = (int[])proto.UnlockRecipes?.Clone();
             UnlockFunctions = (int[])proto.UnlockFunctions?.Clone();
+            PreTechs = (int[])proto.PreTechs?.Clone() ?? Array.Empty<int>();
+            PreTechsImplicit = (int[])proto.PreTechsImplicit?.Clone() ?? Array.Empty<int>();
             UnlockValues = (double[])proto.UnlockValues?.Clone();
             AddItems = (int[])proto.AddItems?.Clone();
             AddItemCounts = (int[])proto.AddItemCounts?.Clone();
@@ -43,21 +48,16 @@ namespace DSP_AP.Partials
 
         public static void DumpAPTechs()
         {
-            string filePath = Path.Combine(Plugin.PluginPath, "APTechProtos.json");
+            string filePath = Path.Combine(Paths.PluginPath, Plugin.PluginName, "APTechProtos.json");
             Plugin.BepinLogger.LogDebug($"filePath: {filePath}");
+
             foreach (TechProtoPartial proto in Plugin.APTechProtos)
             {
                 proto.Name = Localization.CanTranslate(proto.Name) ? proto.Name.Translate() : proto.Name;
             }
+
             string json = JsonConvert.SerializeObject(Plugin.APTechProtos, Formatting.Indented);
-            if (Plugin.IsOnLinux)
-            {
-                // FXIME: Due to File.Write failing on linux I just write the json to the log
-                Plugin.BepinLogger.LogInfo($"{json}");
-            } else
-            {
-                File.WriteAllText(filePath, json);
-            }
+            File.WriteAllText(filePath, json);
         }
     }
 }
