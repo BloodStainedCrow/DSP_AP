@@ -1,5 +1,6 @@
 ﻿using DSP_AP.Partials;
 using DSP_AP.Utils;
+using DSP_AP.Services;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -44,8 +45,11 @@ public static class TechUnlockService
 
         int maxLevel = history.techStates[techId].maxLevel;
 
+        var newRecipes = new List<int>();
         foreach (int recipe in techProto.UnlockRecipes)
         {
+            if (GameSettingsService.Current.FreeSamples != 0 && !history.recipeUnlocked.Contains(recipe))
+                newRecipes.Add(recipe);
             history.UnlockRecipe(recipe);
         }
 
@@ -59,6 +63,7 @@ public static class TechUnlockService
             history.GainTechAwards(techProto.AddItems[k], techProto.AddItemCounts[k]);
         }
 
+        FreeSampleService.Queue(techProto, newRecipes);
         Plugin.BepinLogger.LogDebug($"Unlocked research rewards for tech ID: {techId}");
     }
 }

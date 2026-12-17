@@ -4,6 +4,7 @@ using Archipelago.MultiClient.Net.Enums;
 using Archipelago.MultiClient.Net.Helpers;
 using Archipelago.MultiClient.Net.Packets;
 using DSP_AP.GameLogic;
+using DSP_AP.Services;
 using DSP_AP.Utils;
 using HarmonyLib;
 using System;
@@ -33,6 +34,7 @@ public class ArchipelagoClient
     public DeathLinkHandler DeathLinkHandler;
     private bool attemptingConnection;
     private ArchipelagoSession session;
+    private SlotSettings pendingSettings;
     #endregion
 
     /// <summary>
@@ -82,7 +84,7 @@ public class ArchipelagoClient
                         ServerData.SlotName,
                         ItemsHandlingFlags.AllItems,
                         password: ServerData.Password,
-                        requestSlotData: ServerData.NeedSlotData
+                        requestSlotData: true
                     )));
         }
         catch (Exception e)
@@ -104,7 +106,18 @@ public class ArchipelagoClient
         {
             var success = (LoginSuccessful)result;
 
+            SlotSettings settings;
+            try
+            {
+                settings = SlotSettings.Parse(success.SlotData);
+            }
+            catch (InvalidOperationException error)
+            {
+                HandleConnectResult(new LoginFailure(error.Message));
+                return;
+            }
             ServerData.SetupSession(success.SlotData, session.RoomState.Seed);
+            Interlocked.Exchange(ref pendingSettings, settings);
             Authenticated = true;
 
             DeathLinkHandler = new(session.CreateDeathLinkService(), ServerData.SlotName);
@@ -220,6 +233,10 @@ public class ArchipelagoClient
         {
             throw new Exception("WRONG THREAD");
         }
+        var client = Plugin.ArchipelagoClient;
+        var settings = client == null ? null : Interlocked.Exchange(ref client.pendingSettings, null);
+        if (settings != null)
+            GameSettingsService.Configure(settings);
         int tech_id = -1;
         while (ArchipelagoClient.channel.TryDequeue(out tech_id))
         {
