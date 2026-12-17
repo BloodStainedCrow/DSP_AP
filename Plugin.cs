@@ -63,6 +63,11 @@ namespace DSP_AP
 
         private void Update()
         {
+            if (ArchipelagoClient.Authenticated && ArchipelagoClient != null)
+            {
+                SupplyService.Update(ArchipelagoClient.Milestones);
+                MilestoneCheckService.Update(ArchipelagoClient);
+            }
             ItemDeliveryService.Update();
         }
 
