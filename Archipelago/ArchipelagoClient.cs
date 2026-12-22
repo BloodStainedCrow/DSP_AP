@@ -4,6 +4,7 @@ using Archipelago.MultiClient.Net.Enums;
 using Archipelago.MultiClient.Net.Helpers;
 using Archipelago.MultiClient.Net.Packets;
 using DSP_AP.GameLogic;
+using DSP_AP.Services;
 using DSP_AP.Utils;
 using HarmonyLib;
 using System;
@@ -26,13 +27,15 @@ public class ArchipelagoClient
     public static bool Authenticated;
     public static ArchipelagoData ServerData = new();
 
-    public static ConcurrentQueue<int> channel = new ConcurrentQueue<int>();
+    private const int ReceiptIndexKey = 1234567;
     #endregion
 
     #region Instance Fields
     public DeathLinkHandler DeathLinkHandler;
     private bool attemptingConnection;
     private ArchipelagoSession session;
+    private readonly ConcurrentQueue<(GameHistoryData History, int Id, int Index, bool Goal)> receipts = new();
+    internal MilestoneSettings Milestones { get; private set; } = new();
     #endregion
 
     /// <summary>
@@ -82,7 +85,7 @@ public class ArchipelagoClient
                         ServerData.SlotName,
                         ItemsHandlingFlags.AllItems,
                         password: ServerData.Password,
-                        requestSlotData: ServerData.NeedSlotData
+                        requestSlotData: true
                     )));
         }
         catch (Exception e)
@@ -104,6 +107,15 @@ public class ArchipelagoClient
         {
             var success = (LoginSuccessful)result;
 
+            try
+            {
+                Milestones = MilestoneSettings.Parse(success.SlotData);
+            }
+            catch (InvalidOperationException error)
+            {
+                HandleConnectResult(new LoginFailure(error.Message));
+                return;
+            }
             ServerData.SetupSession(success.SlotData, session.RoomState.Seed);
             Authenticated = true;
 
@@ -150,8 +162,13 @@ public class ArchipelagoClient
     {
         if (Authenticated)
         {
-            List<long> locations = TechUnlockService.GetUnlockedTechIds();
-            session.Locations.CompleteLocationChecksAsync(locations.ToArray());
+            var connection = session;
+            if (connection == null || GameMain.history == null)
+                return;
+            var locations = TechUnlockService.GetUnlockedTechIds()
+                .Concat(MilestoneCheckService.GetCompletedLocations(Milestones))
+                .Where(location => connection.Locations.AllLocations.Contains(location)).ToArray();
+            connection.Locations.CompleteLocationChecksAsync(locations);
             ArchipelagoConsole.LogMessage($"Sent location checks to server!");
         }
         else
@@ -167,25 +184,17 @@ public class ArchipelagoClient
     /// <param name="helper">item helper which we can grab our item from</param>
     private void OnItemReceived(ReceivedItemsHelper helper)
     {
-        if (!GameMain.history.featureValues.ContainsKey(1234567))
-        {
-            GameMain.history.featureValues.Add(1234567, 0);
-        }
-        int Index = GameMain.history.featureValues.Get(1234567);
-
-        Plugin.BepinLogger.LogInfo($"Index: {Index}");
         var receivedItem = helper.DequeueItem();
-        if (helper.Index <= Index) return;
-
-        Plugin.BepinLogger.LogDebug("Item received with id: " + receivedItem.ItemId);
-
         int item_id = (int)receivedItem.ItemId;
-
-        if (item_id > Plugin.GoalItemIDOffset)
+        if (MilestoneSettings.IsSupplyId(item_id))
         {
-            session.SetGoalAchieved();
-            item_id -= Plugin.GoalItemIDOffset;
+            receipts.Enqueue((GameMain.history, item_id, helper.Index, false));
+            return;
         }
+
+        bool goal = item_id > Plugin.GoalItemIDOffset;
+        if (goal)
+            item_id -= Plugin.GoalItemIDOffset;
 
         if (item_id > Plugin.ProgressiveItemOffset)
         {
@@ -202,29 +211,42 @@ public class ArchipelagoClient
             // FIXME: Is this correct for the upgrades I currently have as progressive?
             item_id += times_recieved;
         }
-        // We have successfullt converted the item_id back to tech_id
-        int tech_id = item_id;
-
-        Plugin.BepinLogger.LogInfo($"Sent tech_id: {tech_id}");
-        ArchipelagoClient.channel.Enqueue(tech_id);
-            
-        // FIXME: This can be a race condition if the game is saved/exited before this tech is applied, we will still not add it later
-        GameMain.history.featureValues[1234567] = Index + 1;
-        ServerData.Index = Index + 1;
-
+        receipts.Enqueue((GameMain.history, item_id, helper.Index, goal));
     }
-    
+
     public static void HandleQueue()
     {
         if (!GameMain.CurrentThreadIsMainThread())
-        {
             throw new Exception("WRONG THREAD");
-        }
-        int tech_id = -1;
-        while (ArchipelagoClient.channel.TryDequeue(out tech_id))
+
+        var client = Plugin.ArchipelagoClient;
+        var history = GameMain.history;
+        if (client == null || history == null || !Authenticated)
+            return;
+
+        var values = history.featureValues;
+        while (client.receipts.TryDequeue(out var receipt))
         {
-            Plugin.BepinLogger.LogInfo($"Recieved tech_id: {tech_id}");
-            TechUnlockService.ApplyTechRewards(GameMain.history, tech_id);
+            if (!ReferenceEquals(history, receipt.History)
+                || (values.TryGetValue(ReceiptIndexKey, out int index) && receipt.Index <= index))
+                continue;
+            if (MilestoneSettings.IsSupplyId(receipt.Id))
+            {
+                if (!client.Milestones.Supplies.ContainsKey(receipt.Id))
+                {
+                    Plugin.BepinLogger.LogError($"Missing DSP supply definition for item {receipt.Id}.");
+                    return;
+                }
+                PendingSupplyAwards.Add(values, receipt.Id);
+            }
+            else
+            {
+                TechUnlockService.ApplyTechRewards(history, receipt.Id);
+                if (receipt.Goal)
+                    client.session?.SetGoalAchieved();
+            }
+            values[ReceiptIndexKey] = receipt.Index;
+            ServerData.Index = receipt.Index;
         }
     }
 
